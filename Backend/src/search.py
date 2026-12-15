@@ -75,33 +75,49 @@ class RAGSearch:
         )
         self.question_answer_chain = create_stuff_documents_chain(self.llm, prompt)
 
-    def search(self, query: str, top_k: int | None = None) -> list[Document]:
+    def search(
+        self,
+        query: str,
+        role: str,
+        allowed_matters: Sequence[str],
+        top_k: int | None = None,
+    ) -> list[Document]:
         if not query.strip():
             raise ValueError("query must not be empty")
         result_limit = self.top_k if top_k is None else top_k
         if result_limit < 1:
             raise ValueError("top_k must be at least 1")
-        return self.vector_store.similarity_search(query, k=result_limit)
+        return self.vector_store.similarity_search(
+            query,
+            k=result_limit,
+            filter=access_filter_for(role, allowed_matters),
+        )
 
-    def answer(self, query: str, top_k: int | None = None) -> str:
-        result = self._invoke_hybrid(query, top_k)
+    def answer(
+        self,
+        query: str,
+        role: str,
+        allowed_matters: Sequence[str],
+        top_k: int | None = None,
+    ) -> str:
+        result = self._invoke_hybrid(query, role, allowed_matters, top_k)
         return result["answer"]
 
     def ask_hybrid(
         self,
         question: str,
+        role: str,
+        allowed_matters: Sequence[str],
         top_k: int | None = None,
-        role: str | None = None,
-        allowed_matters: Sequence[str] | None = None,
     ) -> dict[str, Any]:
-        return self._invoke_hybrid(question, top_k, role, allowed_matters)
+        return self._invoke_hybrid(question, role, allowed_matters, top_k)
 
     def _invoke_hybrid(
         self,
         question: str,
-        top_k: int | None,
-        role: str | None = None,
-        allowed_matters: Sequence[str] | None = None,
+        role: str,
+        allowed_matters: Sequence[str],
+        top_k: int | None = None,
     ) -> dict[str, Any]:
         if not question.strip():
             raise ValueError("question must not be empty")
@@ -109,13 +125,7 @@ class RAGSearch:
         if result_limit < 1:
             raise ValueError("top_k must be at least 1")
 
-        if (role is None) != (allowed_matters is None):
-            raise ValueError("role and allowed_matters must be supplied together")
-        search_filter = (
-            access_filter_for(role, allowed_matters)
-            if role is not None and allowed_matters is not None
-            else None
-        )
+        search_filter = access_filter_for(role, allowed_matters)
         documents = self.vector_store.similarity_search(
             question,
             k=max(result_limit * 4, 20),
@@ -142,11 +152,3 @@ class RAGSearch:
 
     def close(self) -> None:
         self.vector_store.client.close()
-
-
-if __name__ == "__main__":
-    rag_search = RAGSearch()
-    try:
-        rag_search.ask_hybrid("What approval is required before offering a gift or hospitality to a public official, and are facilitation payments allowed?")
-    finally:
-        rag_search.close()
