@@ -37,13 +37,14 @@ Use the token with `POST /chat`, `GET /me`, and `GET /collections/{role}`.
 read from the signed token, not from request fields. A user can only request
 collections for their own role. `GET /health` is unauthenticated.
 
-The current physical document store is the `counsel_hybrid` Qdrant collection.
+The current physical document store is the `counsel_hybrid_docling` Qdrant
+collection. The previous `counsel_hybrid` collection is left untouched.
 Each indexed chunk carries a logical `collection`, `access_roles`, and
 `matter_id`; the defaults map the three compliance policy PDFs to
 `compliance`/`NONE` and the
 Project Harbor report to `compliance`/`MTR-023`. Override these mappings with
-`DOCUMENT_ACCESS_MAP`, a JSON object keyed by PDF filename whose values contain
-`collection`, `access_roles`, and `matter_id`, then reindex:
+`DOCUMENT_ACCESS_MAP`, a JSON object keyed by PDF or Markdown filename whose
+values contain `collection`, `access_roles`, and `matter_id`, then reindex:
 
 ```powershell
 $env:DATA_DIR = "path\to\veridian_legal_dataset"
@@ -58,8 +59,17 @@ the user's assigned matters, or the user's matter assignment is `["*"]`.
 Hybrid results are reranked with `cross-encoder/ms-marco-MiniLM-L-6-v2` by
 default; set `RERANK_MODEL` to override it.
 
-PDF text is extracted with `pypdf`, avoiding a native PDF parser dependency.
-The loader supports PDF and Markdown files.
+PDF and Markdown files are converted to Docling's structured document model
+and chunked with `HybridChunker`. It preserves section, clause, and table
+structure, repeats table headers when a table spans chunks, and includes heading
+and caption context in each chunk's embedded text. The tokenizer is aligned to
+the dense embedding model (`sentence-transformers/all-MiniLM-L6-v2`) with a
+256-token chunk limit. Each chunk stores section headings, captions, and page
+numbers along with its access metadata.
+
+Reindex with `uv run python index_documents.py` before using the new collection.
+Docling's PDF backend may require native components; Windows Code Integrity
+policy must permit those components for PDF indexing.
 
 Structured count/list/status questions about contracts, litigation, or a named
 matter use SQL RAG; other questions use Qdrant hybrid retrieval and reranking.

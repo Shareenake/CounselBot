@@ -1,8 +1,9 @@
 langchain
 langchain-core
 langchain-community
-pypdf
 pymupdf
+docling>=2.0.0
+transformers>=4.0.0
 PyJWT>=2.10.1
 sentence-transformers
 faiss-cpu

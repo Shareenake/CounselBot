@@ -2,29 +2,29 @@ import json
 import os
 from pathlib import Path
 
+from docling.chunking import HybridChunker
+from docling.datamodel.base_models import ConversionStatus
+from docling.document_converter import DocumentConverter
+from docling_core.transforms.chunker.base import BaseChunk
+from docling_core.transforms.chunker.tokenizer.huggingface import (
+    HuggingFaceTokenizer,
+)
+from docling_core.types.doc import DoclingDocument
 from langchain_core.documents import Document
-from langchain_text_splitters import MarkdownTextSplitter
-from pypdf import PdfReader
+from transformers import AutoTokenizer
 
 from configs.configurations import (
     DEFAULT_DOCUMENT_ACCESS_MAP,
     DOCUMENT_COLLECTIONS,
+    EMBED_MODEL,
     ROLE_COLLECTIONS,
 )
 
 
 class DocumentLoader:
-    def __init__(
-        self,
-        chunk_size: int = 512,
-        chunk_overlap: int = 64,
-    ) -> None:
-        if chunk_size < 1 or chunk_overlap < 0 or chunk_overlap >= chunk_size:
-            raise ValueError("chunk_size must be positive and exceed chunk_overlap")
-        self.splitter = MarkdownTextSplitter(
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
-        )
+    def __init__(self, max_tokens: int = 256) -> None:
+        if max_tokens < 1:
+            raise ValueError("max_tokens must be at least 1")
         try:
             access_map = json.loads(os.getenv("DOCUMENT_ACCESS_MAP", "{}"))
         except json.JSONDecodeError as exc:
@@ -60,6 +60,17 @@ class DocumentLoader:
                     f"Invalid access metadata for document {filename!r}"
                 )
 
+        self.converter = DocumentConverter()
+        tokenizer = HuggingFaceTokenizer(
+            tokenizer=AutoTokenizer.from_pretrained(EMBED_MODEL),
+            max_tokens=max_tokens,
+        )
+        self.chunker = HybridChunker(
+            tokenizer=tokenizer,
+            merge_peers=True,
+            repeat_table_header=True,
+        )
+
     def _supported_paths(self, data_dir: str | Path) -> list[Path]:
         data_path = Path(data_dir).resolve()
         if not data_path.is_dir():
@@ -92,27 +103,56 @@ class DocumentLoader:
             ),
         }
 
-    def _read_pdf(self, source_path: Path) -> str:
-        reader = PdfReader(str(source_path))
-        text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
-        if not text.strip():
-            raise ValueError(
-                f"No extractable text found in PDF: {source_path}"
+    def _convert(self, source_path: Path) -> DoclingDocument:
+        result = self.converter.convert(source=source_path)
+        if result.status != ConversionStatus.SUCCESS:
+            details = "; ".join(str(error) for error in result.errors)
+            raise RuntimeError(
+                f"Docling conversion failed for {source_path} "
+                f"({result.status.value}): "
+                f"{details or 'no diagnostic details provided'}"
             )
-        return text
+        return result.document
+
+    @staticmethod
+    def _structural_metadata(chunk: BaseChunk) -> dict[str, object]:
+        page_numbers = sorted(
+            {
+                provenance.page_no
+                for item in chunk.meta.doc_items
+                for provenance in item.prov
+                if provenance.page_no is not None
+            }
+        )
+        return {
+            "section_headings": list(chunk.meta.headings or []),
+            "captions": list(chunk.meta.captions or []),
+            "page_numbers": page_numbers,
+        }
 
     def load_and_chunk_documents(self, data_dir: str | Path) -> list[Document]:
         documents: list[Document] = []
         for source_path in self._supported_paths(data_dir):
-            if source_path.suffix.lower() == ".pdf":
-                content = self._read_pdf(source_path)
-            else:
-                content = source_path.read_text(encoding="utf-8")
-            documents.extend(
-                Document(
-                    page_content=chunk,
-                    metadata=self._metadata_for(source_path),
+            docling_document = self._convert(source_path)
+            source_chunk_count = 0
+            for chunk in self.chunker.chunk(dl_doc=docling_document):
+                content = self.chunker.contextualize(chunk=chunk)
+                if not content.strip():
+                    raise ValueError(
+                        f"Docling produced an empty chunk for {source_path}"
+                    )
+                documents.append(
+                    Document(
+                        page_content=content,
+                        metadata={
+                            **self._metadata_for(source_path),
+                            **self._structural_metadata(chunk),
+                        },
+                    )
                 )
-                for chunk in self.splitter.split_text(content)
-            )
+                source_chunk_count += 1
+            if source_chunk_count == 0:
+                raise ValueError(
+                    f"Docling produced no chunks for {source_path}"
+                )
         return documents
