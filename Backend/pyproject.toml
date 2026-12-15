@@ -9,9 +9,8 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "chromadb>=1.5.9",
-    "docling>=2.159.0",
-    "docling-hierarchical-pdf>=0.2.0",
     "faiss-cpu>=1.16.1",
+    "fastapi>=0.115.0",
     "fastembed>=0.10.0",
     "langchain>=1.6.0",
     "langchain-community>=0.4.2",
@@ -20,15 +19,18 @@ dependencies = [
     "langchain-huggingface>=1.3.0",
     "langchain-openai>=1.8.9",
     "langchain-qdrant>=1.2.0",
+    "langchain-text-splitters>=1.2.0",
     "langgraph>=1.3.3",
     "pandas>=3.1.2",
     "pymupdf>=2.2",
+    "PyJWT>=2.10.1",
     "pypdf>=7.3.1",
     "python-dotenv>=1.2.4",
     "qdrant-client>=1.15.1",
     "requests>=2.34.2",
     "sentence-transformers>=6.3.0",
     "typesense>=2.2.0",
+    "uvicorn[standard]>=0.34.0",
 ]
 
 [project.scripts]

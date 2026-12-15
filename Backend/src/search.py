@@ -1,15 +1,16 @@
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
 from langchain_classic.chains.combine_documents import create_stuff_documents_chain
-from langchain_classic.chains.retrieval import create_retrieval_chain
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_groq import ChatGroq
 from langchain_qdrant import FastEmbedSparse, QdrantVectorStore, RetrievalMode
 
+from src.access_control import access_filter_for
 from configs.configurations import COLLECTION_NAME, EMBED_MODEL, QDRANT_PATH
 from src.embedding import FastEmbedDenseEmbeddings
 
@@ -37,6 +38,14 @@ class RAGSearch:
             model=groq_model,
             temperature=0,
             api_key=groq_api_key,
+        )
+        from sentence_transformers import CrossEncoder
+
+        self.reranker = CrossEncoder(
+            os.getenv(
+                "RERANK_MODEL",
+                "cross-encoder/ms-marco-MiniLM-L-6-v2",
+            )
         )
 
         qdrant_path = Path(os.getenv("QDRANT_PATH", str(QDRANT_PATH)))
@@ -79,22 +88,20 @@ class RAGSearch:
         return result["answer"]
 
     def ask_hybrid(
-        self, question: str, top_k: int | None = None
+        self,
+        question: str,
+        top_k: int | None = None,
+        role: str | None = None,
+        allowed_matters: Sequence[str] | None = None,
     ) -> dict[str, Any]:
-        result = self._invoke_hybrid(question, top_k)
-        print(f"Question: {question}")
-        print(f"\nAnswer: {result['answer']}")
-        print("\nSources retrieved:")
-        for index, document in enumerate(result["context"], 1):
-            source = document.metadata.get("source", "unknown")
-            category = document.metadata.get("category", "")
-            print(f"  [{index}] source={source}  category={category}")
-            print(f"Document Content:\n{document.page_content}")
-        print("-" * 60)
-        return result
+        return self._invoke_hybrid(question, top_k, role, allowed_matters)
 
     def _invoke_hybrid(
-        self, question: str, top_k: int | None
+        self,
+        question: str,
+        top_k: int | None,
+        role: str | None = None,
+        allowed_matters: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         if not question.strip():
             raise ValueError("question must not be empty")
@@ -102,14 +109,36 @@ class RAGSearch:
         if result_limit < 1:
             raise ValueError("top_k must be at least 1")
 
-        retriever = self.vector_store.as_retriever(
-            search_kwargs={"k": result_limit}
+        if (role is None) != (allowed_matters is None):
+            raise ValueError("role and allowed_matters must be supplied together")
+        search_filter = (
+            access_filter_for(role, allowed_matters)
+            if role is not None and allowed_matters is not None
+            else None
         )
-        retrieval_chain = create_retrieval_chain(
-            retriever,
-            self.question_answer_chain,
+        documents = self.vector_store.similarity_search(
+            question,
+            k=max(result_limit * 4, 20),
+            filter=search_filter,
         )
-        return retrieval_chain.invoke({"input": question})
+
+        if documents:
+            scores = self.reranker.predict(
+                [(question, document.page_content) for document in documents]
+            )
+            documents = [
+                document
+                for _, document in sorted(
+                    zip(scores, documents),
+                    key=lambda item: float(item[0]),
+                    reverse=True,
+                )[:result_limit]
+            ]
+
+        answer = self.question_answer_chain.invoke(
+            {"input": question, "context": documents}
+        )
+        return {"answer": answer, "context": documents}
 
     def close(self) -> None:
         self.vector_store.client.close()

@@ -3,6 +3,7 @@ langchain-core
 langchain-community
 pypdf
 pymupdf
+PyJWT>=2.10.1
 sentence-transformers
 faiss-cpu
 chromadb
@@ -12,10 +13,11 @@ typesense
 langchain_openai
 langgraph
 langchain-qdrant
+langchain-text-splitters>=1.2.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.34.0
 langchain-huggingface 
 qdrant-client 
 fastembed
-docling 
 pandas 
-requests 
-docling-hierarchical-pdf
+requests
