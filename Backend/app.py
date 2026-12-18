@@ -20,7 +20,12 @@ from src.auth import (
     verify_password,
 )
 from src.search import RAGSearch
-from src.sql_search import SQLRAG, SQLRAGError, should_route_to_sql
+from src.sql_search import (
+    SQLRAG,
+    SQLRAGError,
+    SQLRoleRestrictedError,
+    should_route_to_sql,
+)
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
@@ -199,9 +204,10 @@ def chat(
             result = sql_rag.ask(
                 payload.question,
                 role=principal.role,
-                allowed_collections=ROLE_COLLECTIONS[principal.role],
                 allowed_matters=principal.matters,
             )
+        except SQLRoleRestrictedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except SQLRAGError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
     else:

@@ -9,6 +9,7 @@ from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_groq import ChatGroq
 from langchain_qdrant import FastEmbedSparse, QdrantVectorStore, RetrievalMode
+from sentence_transformers import CrossEncoder
 
 from src.access_control import access_filter_for
 from configs.configurations import COLLECTION_NAME, EMBED_MODEL, QDRANT_PATH
@@ -37,9 +38,13 @@ class RAGSearch:
         self.llm = ChatGroq(
             model=groq_model,
             temperature=0,
+            max_tokens=None,
+            reasoning_format="parsed",
+            timeout=None,
+            max_retries=2,
             api_key=groq_api_key,
         )
-        from sentence_transformers import CrossEncoder
+        
 
         self.reranker = CrossEncoder(
             os.getenv(
@@ -52,7 +57,12 @@ class RAGSearch:
         collection_name = os.getenv("COLLECTION_NAME", COLLECTION_NAME)
         self.vector_store = QdrantVectorStore.from_existing_collection(
             collection_name=collection_name,
-            embedding=FastEmbedDenseEmbeddings(model_name=EMBED_MODEL),
+
+            embedding=FastEmbedDenseEmbeddings(
+                model_name=EMBED_MODEL,
+                # model_kwargs={"device": "cpu"},
+                # encode_kwargs={"normalize_embeddings": True},
+            ),
             sparse_embedding=FastEmbedSparse(
                 model_name="Qdrant/bm25",
                 batch_size=32,

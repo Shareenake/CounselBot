@@ -1,7 +1,7 @@
 from fastembed import TextEmbedding
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from langchain_qdrant import FastEmbedSparse
+from langchain_qdrant import FastEmbedSparse, RetrievalMode
 
 from configs.configurations import COLLECTION_NAME, EMBED_MODEL, QDRANT_PATH
 from src.vector_store import QdrantDocumentStore
@@ -20,7 +20,11 @@ class FastEmbedDenseEmbeddings(Embeddings):
 
 class EmbeddingPipeline:
     def __init__(self) -> None:
-        self.dense_embeddings = FastEmbedDenseEmbeddings(model_name=EMBED_MODEL)
+        self.dense_embeddings = FastEmbedDenseEmbeddings(
+            model_name=EMBED_MODEL
+            # model_kwargs={"device": "cpu"},
+            # encode_kwargs={"normalize_embeddings": True},
+        )
         self.sparse_embeddings = FastEmbedSparse(
             model_name="Qdrant/bm25",
             batch_size=32,
@@ -29,6 +33,7 @@ class EmbeddingPipeline:
             embedding=self.dense_embeddings,
             sparse_embedding=self.sparse_embeddings,
             collection_name=COLLECTION_NAME,
+            # retrieval_mode=RetrievalMode.HYBRID,
             path=QDRANT_PATH,
         )
 

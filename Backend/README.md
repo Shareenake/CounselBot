@@ -75,9 +75,14 @@ Structured count/list/status questions about contracts, litigation, or a named
 matter use SQL RAG; other questions use Qdrant hybrid retrieval and reranking.
 SQL RAG opens `data/veridian_legal.db` read-only by default, or the path in
 `VERIDIAN_SQLITE_PATH`. It supports `contracts_register` and `litigation_cases`.
-Rows are filtered by the role's accessible collection and by `matter_id` before
-SQL generation/answering; generated SQL runs only against an in-memory copy of
-those authorized rows with read-only query restrictions.
+SQL RAG is available only to `general_counsel` and `corporate_counsel`;
+`corporate_counsel` can query contracts only. Rows are filtered by the signed-in
+user's matter assignments before SQL generation/answering, with `NONE` rows
+visible to all authorized users and `["*"]` granting access to all matters.
+The LLM sees only matter-scoped in-memory views (`scoped_contracts_register`
+and/or `scoped_litigation_cases`), never the raw database schema or tables.
+Generated SQL must be one read-only `SELECT` and executes only against those
+scoped views.
 
 Set `CORS_ORIGINS` to a comma-separated list of frontend origins when needed;
 localhost ports 3000 and 5173 are allowed by default.
