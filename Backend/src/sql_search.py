@@ -2,18 +2,22 @@ import json
 import re
 import sqlite3
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from configs.configurations import ROLE_COLLECTIONS
-
 SQL_TABLE_COLLECTIONS = {
     "contracts_register": "contracts",
     "litigation_cases": "litigation",
 }
+SCOPED_TABLES = {
+    table: f"scoped_{table}"
+    for table in ("contracts_register", "litigation_cases")
+}
+AUTHORIZED_SQL_ROLES = {"general_counsel", "corporate_counsel"}
 ALLOWED_SQL_FUNCTIONS = {
     "abs",
     "avg",
@@ -32,9 +36,9 @@ ALLOWED_SQL_FUNCTIONS = {
     "upper",
 }
 SQL_INTENT_PATTERN = re.compile(
-    r"\b(?:how many|count|total number of|total value of|average|sum|"
-    r"list all|show all|status of|next hearing|claim amount|contract value|"
-    r"expiry date|auto.?renew|risk tier|filing date)\b",
+    r"\b(?:how many|count|total number of|total value of|total exposure|"
+    r"exposure|average|sum|list|show|status of|next hearing|claim amount|"
+    r"contract value|expir(?:e|es|ing|y)|auto.?renew|risk tier|filing date)\b",
     re.IGNORECASE,
 )
 SQL_DOMAIN_PATTERN = re.compile(
@@ -46,6 +50,10 @@ SQL_DOMAIN_PATTERN = re.compile(
 
 
 class SQLRAGError(RuntimeError):
+    pass
+
+
+class SQLRoleRestrictedError(SQLRAGError):
     pass
 
 
@@ -119,20 +127,13 @@ class SQLRAG:
     def _tables_for_role(
         self,
         role: str,
-        allowed_collections: tuple[str, ...],
         question: str,
     ) -> list[str]:
-        role_collections = ROLE_COLLECTIONS.get(role)
-        if role_collections is None or not set(allowed_collections).issubset(
-            role_collections
-        ):
-            raise ValueError("Invalid SQL access scope")
-        available_tables = [
-            table
-            for table, collection in SQL_TABLE_COLLECTIONS.items()
-            if collection in allowed_collections
-            and table in self.table_schemas
-        ]
+        if role not in AUTHORIZED_SQL_ROLES:
+            raise SQLRoleRestrictedError(
+                "SQL RAG is available only to general_counsel and corporate_counsel."
+            )
+
         question_tables: set[str] = set()
         if re.search(
             r"\b(?:contract|contracts|counterparty|vendor|renewal|expiry|agreement)\b",
@@ -146,9 +147,26 @@ class SQLRAG:
             re.IGNORECASE,
         ):
             question_tables.add("litigation_cases")
+
+        if role == "corporate_counsel" and "litigation_cases" in question_tables:
+            raise SQLRoleRestrictedError(
+                "role_restricted: corporate_counsel may query contracts only."
+            )
+
+        allowed_tables = (
+            {"contracts_register"}
+            if role == "corporate_counsel"
+            else set(SQL_TABLE_COLLECTIONS)
+        )
         if question_tables:
-            return [table for table in available_tables if table in question_tables]
-        return available_tables
+            selected_tables = allowed_tables.intersection(question_tables)
+        else:
+            selected_tables = allowed_tables
+        return [
+            table
+            for table in SQL_TABLE_COLLECTIONS
+            if table in selected_tables and table in self.table_schemas
+        ]
 
     def _create_visible_database(
         self,
@@ -161,6 +179,8 @@ class SQLRAG:
         try:
             for table in tables:
                 columns = self.table_schemas[table]
+                scoped_table = SCOPED_TABLES[table]
+                backing_table = f"__authorized_{table}"
                 definitions = []
                 for name, declared_type in columns:
                     sql_type = declared_type.upper().split(" ", 1)[0]
@@ -170,8 +190,12 @@ class SQLRAG:
                         f"{_quote_identifier(name)} {sql_type}"
                     )
                 visible.execute(
-                    f"CREATE TABLE {_quote_identifier(table)} "
+                    f"CREATE TABLE {_quote_identifier(backing_table)} "
                     f"({', '.join(definitions)})"
+                )
+                visible.execute(
+                    f"CREATE VIEW {_quote_identifier(scoped_table)} AS "
+                    f"SELECT * FROM {_quote_identifier(backing_table)}"
                 )
 
                 if "*" in allowed_matters:
@@ -193,7 +217,7 @@ class SQLRAG:
                     )
                     placeholders = ", ".join("?" for _ in column_names)
                     visible.executemany(
-                        f"INSERT INTO {_quote_identifier(table)} "
+                        f"INSERT INTO {_quote_identifier(backing_table)} "
                         f"({insert_columns}) VALUES ({placeholders})",
                         [tuple(row) for row in rows],
                     )
@@ -210,7 +234,7 @@ class SQLRAG:
         tables: list[str],
     ) -> str:
         schema = "\n".join(
-            f"{table}: "
+            f"{SCOPED_TABLES[table]}: "
             + ", ".join(
                 f"{name} ({declared_type})"
                 for name, declared_type in self.table_schemas[table]
@@ -222,25 +246,66 @@ class SQLRAG:
                 SystemMessage(
                     content=(
                         "Translate the user's question into exactly one SQLite "
-                        "SELECT statement. Use only the listed table names and "
-                        "columns. Do not use DDL, DML, PRAGMA, comments, or "
-                        "multiple statements. Return only SQL."
+                        "SELECT statement. Query only the listed scoped views "
+                        "and use only their listed columns. Do not use DDL, DML, "
+                        "PRAGMA, comments, or multiple statements. Return only SQL."
                     )
                 ),
                 HumanMessage(
-                    content=f"Available schema:\n{schema}\n\nQuestion:\n{question}"
+                    content=(
+                        f"Current date: {date.today().isoformat()}\n"
+                        f"Available schema:\n{schema}\n\nQuestion:\n{question}"
+                    )
                 ),
             ]
         )
         content = response.content
         if not isinstance(content, str):
             raise SQLRAGError("SQL generation did not return plain SQL text")
-        statement = content.strip()
-        if statement.startswith("```"):
-            statement = re.sub(r"^```(?:sql)?\s*|\s*```$", "", statement, flags=re.I)
-        statement = re.sub(r"^(?:SQLQuery|SQL)\s*:\s*", "", statement, flags=re.I)
-        statement = statement.strip()
-        if not re.match(r"^SELECT\b", statement, flags=re.I) or ";" in statement:
+        return self._extract_select_statement(content)
+
+    @staticmethod
+    def _extract_select_statement(content: str) -> str:
+        cleaned = content.strip()
+        cleaned = re.sub(r"^```(?:sql)?\s*|\s*```$", "", cleaned, flags=re.I)
+        cleaned = re.sub(r"^(?:SQLQuery|SQL)\s*:\s*", "", cleaned, flags=re.I)
+        select_match = re.search(r"\bSELECT\b", cleaned, flags=re.I)
+        if select_match is None:
+            raise SQLRAGError("SQL generation did not return a SELECT statement")
+
+        statement = cleaned[select_match.start():].strip()
+        if "--" in statement or "/*" in statement or "*/" in statement:
+            raise SQLRAGError("SQL generation returned a statement with comments")
+
+        quote: str | None = None
+        bracket_identifier = False
+        semicolon_index: int | None = None
+        index = 0
+        while index < len(statement):
+            char = statement[index]
+            if bracket_identifier:
+                if char == "]":
+                    bracket_identifier = False
+            elif quote:
+                if char == quote:
+                    if index + 1 < len(statement) and statement[index + 1] == quote:
+                        index += 1
+                    else:
+                        quote = None
+            elif char in ("'", '"', "`"):
+                quote = char
+            elif char == "[":
+                bracket_identifier = True
+            elif char == ";":
+                semicolon_index = index
+                break
+            index += 1
+
+        if semicolon_index is not None:
+            if statement[semicolon_index + 1:].strip():
+                raise SQLRAGError("SQL generation returned multiple statements")
+            statement = statement[:semicolon_index].strip()
+        if not re.match(r"^SELECT\b", statement, flags=re.I):
             raise SQLRAGError("SQL generation returned a non-SELECT statement")
         return statement
 
@@ -253,7 +318,9 @@ class SQLRAG:
         trigger_name: str | None,
         allowed_tables: set[str],
     ) -> int:
-        if database_name not in (None, "main") or trigger_name is not None:
+        if database_name not in (None, "main") or (
+            trigger_name is not None and trigger_name not in allowed_tables
+        ):
             return sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_SELECT:
             return sqlite3.SQLITE_OK
@@ -278,12 +345,20 @@ class SQLRAG:
         statement: str,
         tables: list[str],
     ) -> list[dict[str, Any]]:
-        allowed_tables = set(tables)
         if not any(
-            re.search(rf"\b{re.escape(table)}\b", statement, re.IGNORECASE)
+            re.search(
+                rf"\b{re.escape(SCOPED_TABLES[table])}\b",
+                statement,
+                re.IGNORECASE,
+            )
             for table in tables
         ):
-            raise SQLRAGError("Generated SQL must query an authorized table")
+            raise SQLRAGError("Generated SQL must query an authorized scoped view")
+        allowed_read_names = {
+            name
+            for table in tables
+            for name in (SCOPED_TABLES[table], f"__authorized_{table}")
+        }
         connection.set_authorizer(
             lambda action, arg1, arg2, database, trigger: self._authorize_sql(
                 action,
@@ -291,7 +366,7 @@ class SQLRAG:
                 arg2,
                 database,
                 trigger,
-                allowed_tables,
+                allowed_read_names,
             )
         )
         deadline = time.monotonic() + 2
@@ -316,10 +391,9 @@ class SQLRAG:
         self,
         question: str,
         role: str,
-        allowed_collections: tuple[str, ...],
         allowed_matters: tuple[str, ...],
     ) -> dict[str, Any]:
-        tables = self._tables_for_role(role, allowed_collections, question)
+        tables = self._tables_for_role(role, question)
         if not tables:
             return {
                 "answer": "No structured data is available in your accessible collections.",
@@ -343,7 +417,11 @@ class SQLRAG:
             (
                 table
                 for table in tables
-                if re.search(rf"\b{re.escape(table)}\b", statement, re.I)
+                if re.search(
+                    rf"\b{re.escape(SCOPED_TABLES[table])}\b",
+                    statement,
+                    re.I,
+                )
             ),
             tables[0],
         )

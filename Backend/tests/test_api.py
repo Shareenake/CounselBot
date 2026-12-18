@@ -17,7 +17,7 @@ class FakeChatModel:
     def __init__(self) -> None:
         self.prompts: list[list[object]] = []
         self.sql_statement = (
-            "SELECT contract_id, matter_id FROM contracts_register"
+            "SELECT contract_id, matter_id FROM scoped_contracts_register"
         )
 
     def invoke(self, messages: list[object]) -> SimpleNamespace:
@@ -77,6 +77,18 @@ class ApiTests(unittest.TestCase):
                             "password_hash": hash_password("gc-password"),
                             "role": "general_counsel",
                             "matters": ["*"],
+                        },
+                        {
+                            "username": "comp.bose",
+                            "password_hash": hash_password("comp-password"),
+                            "role": "compliance_officer",
+                            "matters": [],
+                        },
+                        {
+                            "username": "adv.empty",
+                            "password_hash": hash_password("empty-password"),
+                            "role": "corporate_counsel",
+                            "matters": [],
                         },
                     ]
                 }
@@ -214,13 +226,16 @@ class ApiTests(unittest.TestCase):
             sql_response.json()["sources"][0]["source"],
             "contracts_register",
         )
+        sql_prompt = self.fake_rag.llm.prompts[-2][-1].content
+        self.assertIn("scoped_contracts_register:", sql_prompt)
+        self.assertNotIn("\ncontracts_register:", sql_prompt)
         answer_prompt = self.fake_rag.llm.prompts[-1][-1].content
         self.assertIn("MTR-017", answer_prompt)
         self.assertNotIn("MTR-031", answer_prompt)
 
     def test_sql_aggregate_only_counts_authorized_rows(self) -> None:
         self.fake_rag.llm.sql_statement = (
-            "SELECT COUNT(*) AS contract_count FROM contracts_register"
+            "SELECT COUNT(*) AS contract_count FROM scoped_contracts_register"
         )
         response = self.client.post(
             "/chat",
@@ -235,7 +250,7 @@ class ApiTests(unittest.TestCase):
 
     def test_sql_rag_rejects_generated_write_statements(self) -> None:
         self.fake_rag.llm.sql_statement = (
-            "DELETE FROM contracts_register"
+            "DELETE FROM scoped_contracts_register"
         )
         response = self.client.post(
             "/chat",
@@ -245,13 +260,74 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 502)
 
-    def test_sql_rag_cannot_query_another_role_collection(self) -> None:
+    def test_corporate_litigation_question_is_role_restricted(self) -> None:
         self.fake_rag.llm.sql_statement = (
-            "SELECT case_id, matter_id FROM litigation_cases"
+            "SELECT case_id, matter_id FROM scoped_litigation_cases"
         )
         response = self.client.post(
             "/chat",
-            json={"question": "How many contracts can I access?"},
+            json={
+                "question": (
+                    "What is our total exposure in open cases where we are "
+                    "the defendant?"
+                )
+            },
+            headers=self.headers,
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("role_restricted", response.json()["detail"])
+        self.assertEqual(self.fake_rag.llm.prompts, [])
+
+    def test_sql_is_restricted_to_general_and_corporate_counsel(self) -> None:
+        token = self._login("comp.bose", "comp-password")
+        response = self.client.post(
+            "/chat",
+            json={"question": "How many contracts are there?"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("SQL RAG is available only", response.json()["detail"])
+
+    def test_empty_matter_scope_exposes_only_none_rows(self) -> None:
+        token = self._login("adv.empty", "empty-password")
+        self.fake_rag.llm.sql_statement = (
+            "SELECT COUNT(*) AS contract_count FROM scoped_contracts_register"
+        )
+        response = self.client.post(
+            "/chat",
+            json={"question": "How many contracts are there?"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        answer_prompt = self.fake_rag.llm.prompts[-1][-1].content
+        self.assertIn('"contract_count": 1', answer_prompt)
+
+    def test_general_counsel_wildcard_exposes_all_matter_rows(self) -> None:
+        token = self._login("gc.sharma", "gc-password")
+        self.fake_rag.llm.sql_statement = (
+            "SELECT COUNT(*) AS contract_count FROM scoped_contracts_register"
+        )
+        response = self.client.post(
+            "/chat",
+            json={"question": "How many contracts are there?"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        answer_prompt = self.fake_rag.llm.prompts[-1][-1].content
+        self.assertIn('"contract_count": 3', answer_prompt)
+
+    def test_sql_rag_rejects_multiple_statements(self) -> None:
+        self.fake_rag.llm.sql_statement = (
+            "SELECT contract_id FROM scoped_contracts_register; "
+            "DELETE FROM scoped_contracts_register"
+        )
+        response = self.client.post(
+            "/chat",
+            json={"question": "How many contracts are there?"},
             headers=self.headers,
         )
 

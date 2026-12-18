@@ -140,22 +140,41 @@ h1, h2 { font-family: "Manrope", sans-serif; }
   letter-spacing: 1px;
 }
 .account-count { color: #aab2bb; font-size: 9px; font-weight: 600; letter-spacing: .5px; }
-.account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.account-card {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 11px;
-  padding: 12px 12px;
-  border: 1px solid #e8ebeb;
-  border-radius: 10px;
-  background: rgba(255,255,255,.82);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+.login-form { display: flex; flex-direction: column; gap: 9px; }
+.login-form label { margin-top: 5px; color: #5e6a74; font-size: 11px; font-weight: 600; }
+.login-form input {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #e3e8e7;
+  border-radius: 8px;
+  outline: 0;
+  background: rgba(255,255,255,.9);
+  color: #34414d;
+  font-size: 13px;
 }
-.account-card:hover { border-color: #b9cbbf; box-shadow: 0 5px 17px rgba(40, 58, 49, .06); transform: translateY(-1px); }
-.account-card:focus-visible, .new-chat-button:focus-visible, .prompt-card:focus-visible, .send-button:focus-visible, .signout-button:focus-visible {
+.login-form input:focus { border-color: #9eb9a5; box-shadow: 0 0 0 3px rgba(105, 151, 119, .08); }
+.login-form input:disabled { background: #f5f7f6; color: #929ba5; }
+.login-error { margin: 3px 0 0; color: #a34848; font-size: 11px; line-height: 1.5; }
+.login-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #283748;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s ease, opacity .15s ease;
+}
+.login-submit:hover:not(:disabled) { background: #3b5369; }
+.login-submit:disabled { opacity: .65; cursor: wait; }
+
+.new-chat-button:focus-visible, .prompt-card:focus-visible, .send-button:focus-visible, .signout-button:focus-visible {
   outline: 3px solid rgba(81, 132, 105, .28);
   outline-offset: 2px;
 }
@@ -173,11 +192,6 @@ h1, h2 { font-family: "Manrope", sans-serif; }
 .avatar-blue { color: #52718d; background: #e8f0f7; }
 .avatar-peach { color: #a16d52; background: #fbefe8; }
 .avatar-mint { color: #56806c; background: #e8f3ec; }
-.account-details { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; }
-.account-name { overflow: hidden; color: #303b48; font-size: 11px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.account-role { color: #8c97a1; font-size: 10px; }
-.account-arrow { display: grid; color: #9ba6af; opacity: 0; place-items: center; transition: opacity .16s ease; }
-.account-card:hover .account-arrow, .account-card:focus-visible .account-arrow { opacity: 1; }
 .login-footer { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 21px; color: #8a969f; font-size: 10px; }
 .login-footer svg { color: #6d947e; }
 
@@ -345,11 +359,6 @@ h1, h2 { font-family: "Manrope", sans-serif; }
 @media (max-width: 620px) {
   .login-page { padding: 32px 18px; }
   .login-intro { margin-top: 39px; }
-  .account-grid { gap: 8px; }
-  .account-card { gap: 8px; padding: 10px 8px; }
-  .account-card .avatar { width: 31px; height: 31px; }
-  .account-name { font-size: 10px; }
-  .account-role { font-size: 9px; }
   .app-shell { min-height: 100dvh; }
   .sidebar { width: 58px; flex-basis: 58px; align-items: center; padding: 14px 7px; }
   .sidebar-brand { padding: 0; }
@@ -384,9 +393,6 @@ h1, h2 { font-family: "Manrope", sans-serif; }
 }
 
 @media (max-width: 390px) {
-  .account-card { padding: 9px 6px; }
-  .account-card .avatar { width: 28px; height: 28px; font-size: 9px; }
-  .account-name { font-size: 9px; }
   .login-intro h1 { font-size: 36px; }
   .login-intro p { font-size: 12px; }
   .message-row { gap: 8px; }

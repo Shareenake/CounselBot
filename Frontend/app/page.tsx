@@ -1,20 +1,16 @@
 "use client";
 
-import { FormEvent, KeyboardEvent, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 
-type Collection = "general" | "contracts" | "litigation";
-type RetrievalType = "Hybrid RAG" | "SQL RAG";
+type RetrievalType = "Backend API" | "Access control";
 type Citation = {
   document: string;
   section: string;
 };
-type DemoUser = {
-  id: string;
-  name: string;
+type UserProfile = {
+  username: string;
   role: string;
-  initials: string;
-  color: string;
-  collections: Collection[];
+  collections: string[];
   matters: string[];
 };
 type ChatMessage = {
@@ -26,85 +22,34 @@ type ChatMessage = {
   blocked?: boolean;
 };
 
-const demoUsers: DemoUser[] = [
-  {
-    id: "adv.rao",
-    name: "Ananya Rao",
-    role: "Advocate",
-    initials: "AR",
-    color: "lavender",
-    collections: ["general", "contracts", "litigation"],
-    matters: ["M-104"],
-  },
-  {
-    id: "adv.nair",
-    name: "Arjun Nair",
-    role: "Advocate",
-    initials: "AN",
-    color: "blue",
-    collections: ["general", "contracts", "litigation"],
-    matters: ["M-208"],
-  },
-  {
-    id: "paralegal.shah",
-    name: "Mira Shah",
-    role: "Paralegal",
-    initials: "MS",
-    color: "peach",
-    collections: ["general", "contracts"],
-    matters: ["M-104"],
-  },
-  {
-    id: "paralegal.khan",
-    name: "Zoya Khan",
-    role: "Paralegal",
-    initials: "ZK",
-    color: "mint",
-    collections: ["general", "contracts"],
-    matters: ["M-208"],
-  },
-  {
-    id: "associate.joshi",
-    name: "Dev Joshi",
-    role: "Associate",
-    initials: "DJ",
-    color: "blue",
-    collections: ["general", "contracts", "litigation"],
-    matters: ["M-104", "M-208"],
-  },
-  {
-    id: "clerk.iyer",
-    name: "Kavya Iyer",
-    role: "Court Clerk",
-    initials: "KI",
-    color: "peach",
-    collections: ["general", "litigation"],
-    matters: ["M-104"],
-  },
-  {
-    id: "admin.mehta",
-    name: "Rohan Mehta",
-    role: "Knowledge Admin",
-    initials: "RM",
-    color: "mint",
-    collections: ["general", "contracts", "litigation"],
-    matters: ["M-104", "M-208"],
-  },
-  {
-    id: "trainee.patel",
-    name: "Ishaan Patel",
-    role: "Trainee",
-    initials: "IP",
-    color: "lavender",
-    collections: ["general"],
-    matters: [],
-  },
-];
+type LoginResponse = {
+  access_token: string;
+};
+type UserProfileResponse = {
+  username: string;
+  role: string;
+  collections: string[];
+  matters: string[];
+};
+type ChatResponse = {
+  answer: string;
+  sources: Array<{
+    source: string;
+    category?: string | null;
+  }>;
+};
 
-const collectionLabels: Record<Collection, string> = {
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_COUNSELBOT_API_URL ?? "http://localhost:8000"
+).replace(/\/$/, "");
+const TOKEN_STORAGE_KEY = "counselbot_access_token";
+
+const collectionLabels: Record<string, string> = {
   general: "General",
   contracts: "Contracts",
   litigation: "Litigation",
+  compliance: "Compliance",
+  ip: "Intellectual Property",
 };
 
 const samplePrompts = [
@@ -113,111 +58,47 @@ const samplePrompts = [
   "Summarize litigation case preparation.",
 ];
 
-const neutralNoResults =
-  "I couldn't find anything relevant in the documents you are authorised to access.";
-
-function getCollection(query: string): Collection {
-  if (/\b(litigation|trial|pleading|court|evidence|appeal)\b/i.test(query)) {
-    return "litigation";
-  }
-  if (/\b(contracts?|agreements?|termination|notice period|vendors?)\b/i.test(query)) {
-    return "contracts";
-  }
-  return "general";
+function formatRole(role: string): string {
+  return role
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
-function getRequestedMatter(query: string): string | undefined {
-  const match = query.match(/\b(?:matter\s*)?m[- ]?(104|208)\b/i);
-  return match ? `M-${match[1]}` : undefined;
+function formatUsername(username: string): string {
+  return username
+    .split(/[._-]/)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
-function isSqlQuery(query: string): boolean {
-  return /\b(count|how many|total|average|sum|number of|list all|active contracts)\b/i.test(
-    query,
-  );
+function getInitials(username: string): string {
+  const parts = username.split(/[._-]/).filter(Boolean);
+  return parts.slice(0, 2).map((part) => part[0].toUpperCase()).join("");
 }
 
-function answerQuery(user: DemoUser, query: string): Omit<ChatMessage, "id" | "kind"> {
-  const collection = getCollection(query);
-  if (!user.collections.includes(collection)) {
-    const accessible = user.collections.map((item) => item).join(" and ");
-    const readableCollections = accessible.replace(/ and /, " and ");
-    return {
-      text: `As a ${user.role.toLowerCase()}, you don't have access to ${collectionLabels[collection].toLowerCase()} documents. I can only answer questions from the ${readableCollections} collections.`,
-      blocked: true,
-    };
-  }
+function getAvatarColor(role: string): string {
+  if (role.includes("compliance")) return "mint";
+  if (role.includes("litigation")) return "blue";
+  if (role.includes("paralegal")) return "peach";
+  return "lavender";
+}
 
-  const requestedMatter = getRequestedMatter(query);
-  if (requestedMatter && !user.matters.includes(requestedMatter)) {
-    return {
-      text: neutralNoResults,
-      retrievalType: "Hybrid RAG",
-    };
+async function getResponseError(response: Response): Promise<string> {
+  try {
+    const body: unknown = await response.json();
+    if (
+      typeof body === "object" &&
+      body !== null &&
+      "detail" in body &&
+      typeof body.detail === "string"
+    ) {
+      return body.detail;
+    }
+  } catch {
+    // Use the HTTP status when the server does not return JSON.
   }
-
-  if (requestedMatter) {
-    return {
-      text: `Here is the authorised matter overview for ${requestedMatter}: the current file summary and next procedural steps are available to you.`,
-      retrievalType: "Hybrid RAG",
-      citations: [
-        {
-          document: `Matter File ${requestedMatter}`,
-          section: "2.1 — Matter overview",
-        },
-      ],
-    };
-  }
-
-  if (isSqlQuery(query) && collection === "contracts") {
-    return {
-      text: "The demo register contains 3 active contracts. This count is limited to records available in your authorised collections.",
-      retrievalType: "SQL RAG",
-      citations: [
-        {
-          document: "Contracts Register",
-          section: "Active contract records",
-        },
-      ],
-    };
-  }
-
-  if (collection === "contracts") {
-    return {
-      text: "The standard notice period is 30 days unless the agreement specifies a different period. Check the termination clause and any applicable notice requirements before relying on the default.",
-      retrievalType: "Hybrid RAG",
-      citations: [
-        {
-          document: "Contract Playbook",
-          section: "4.2 — Notice and termination",
-        },
-      ],
-    };
-  }
-
-  if (collection === "litigation") {
-    return {
-      text: "For case preparation, confirm the applicable deadlines, organise pleadings and evidence, and review the procedural directions before each hearing.",
-      retrievalType: "Hybrid RAG",
-      citations: [
-        {
-          document: "Litigation Practice Manual",
-          section: "6.1 — Case preparation",
-        },
-      ],
-    };
-  }
-
-  return {
-    text: "I can help with general legal knowledge available to your account. For advice on a specific situation, consult the relevant matter file or a qualified legal professional.",
-    retrievalType: "Hybrid RAG",
-    citations: [
-      {
-        document: "CounselBot Knowledge Guide",
-        section: "1.3 — General legal information",
-      },
-    ],
-  };
+  return `Request failed (${response.status})`;
 }
 
 function Icon({
@@ -284,11 +165,105 @@ function Icon({
 }
 
 export default function Home() {
-  const [activeUser, setActiveUser] = useState<DemoUser | null>(null);
+  const [activeUser, setActiveUser] = useState<UserProfile | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
+  const [isSending, setIsSending] = useState(false);
   const nextId = useRef(1);
+  const authSession = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const storedToken = window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!storedToken) {
+      setIsRestoringSession(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    async function restoreSession() {
+      try {
+        const response = await fetch(`${API_BASE_URL}/me`, {
+          headers: { Authorization: `Bearer ${storedToken}` },
+        });
+        if (!response.ok) {
+          if (response.status === 401) {
+            window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+          }
+          throw new Error(await getResponseError(response));
+        }
+        const profile = (await response.json()) as UserProfileResponse;
+        if (!cancelled) {
+          authSession.current += 1;
+          setAccessToken(storedToken);
+          setActiveUser(profile);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setAuthError(
+            error instanceof Error
+              ? error.message
+              : "Could not restore your sign-in session.",
+          );
+        }
+      } finally {
+        if (!cancelled) setIsRestoringSession(false);
+      }
+    }
+
+    void restoreSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError("");
+    setIsSigningIn(true);
+    try {
+      const loginResponse = await fetch(`${API_BASE_URL}/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      if (!loginResponse.ok) {
+        throw new Error(await getResponseError(loginResponse));
+      }
+      const login = (await loginResponse.json()) as LoginResponse;
+      const profileResponse = await fetch(`${API_BASE_URL}/me`, {
+        headers: { Authorization: `Bearer ${login.access_token}` },
+      });
+      if (!profileResponse.ok) {
+        throw new Error(await getResponseError(profileResponse));
+      }
+      const profile = (await profileResponse.json()) as UserProfileResponse;
+
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, login.access_token);
+      authSession.current += 1;
+      setAccessToken(login.access_token);
+      setActiveUser(profile);
+      setPassword("");
+      setMessages([]);
+      nextId.current = 1;
+    } catch (error) {
+      setAuthError(
+        error instanceof Error
+          ? error.message
+          : "Sign-in failed. Please try again.",
+      );
+    } finally {
+      setIsSigningIn(false);
+    }
+  }
 
   function startNewChat() {
     setMessages([]);
@@ -296,23 +271,85 @@ export default function Home() {
     inputRef.current?.focus();
   }
 
-  function sendMessage(event?: FormEvent<HTMLFormElement>) {
+  async function sendMessage(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     const query = input.trim();
-    if (!activeUser || !query) return;
+    if (!activeUser || !accessToken || !query || isSending) return;
+    const requestSession = authSession.current;
 
     const userMessage: ChatMessage = {
       id: nextId.current++,
       kind: "user",
       text: query,
     };
-    const assistantMessage: ChatMessage = {
-      id: nextId.current++,
-      kind: "assistant",
-      ...answerQuery(activeUser, query),
-    };
-    setMessages((current) => [...current, userMessage, assistantMessage]);
+    setMessages((current) => [...current, userMessage]);
     setInput("");
+    setIsSending(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/chat`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ question: query }),
+      });
+      if (requestSession !== authSession.current) return;
+      if (response.status === 401) {
+        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        setAccessToken(null);
+        setActiveUser(null);
+        setMessages([]);
+        setAuthError("Your session expired. Please sign in again.");
+        return;
+      }
+      if (!response.ok) {
+        const errorMessage = await getResponseError(response);
+        setMessages((current) => [
+          ...current,
+          {
+            id: nextId.current++,
+            kind: "assistant",
+            text: errorMessage,
+            retrievalType: "Access control",
+            blocked: response.status === 403,
+          },
+        ]);
+        return;
+      }
+
+      const result = (await response.json()) as ChatResponse;
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextId.current++,
+          kind: "assistant",
+          text: result.answer,
+          retrievalType: "Backend API",
+          citations: result.sources.map((source) => ({
+            document: source.source,
+            section: source.category ?? "Retrieved source",
+          })),
+        },
+      ]);
+    } catch (error) {
+      if (requestSession === authSession.current) {
+        setMessages((current) => [
+          ...current,
+          {
+            id: nextId.current++,
+            kind: "assistant",
+            text:
+              error instanceof Error
+                ? `Could not reach CounselBot: ${error.message}`
+                : "Could not reach the CounselBot backend.",
+            retrievalType: "Backend API",
+          },
+        ]);
+      }
+    } finally {
+      if (requestSession === authSession.current) setIsSending(false);
+    }
   }
 
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -322,16 +359,16 @@ export default function Home() {
     }
   }
 
-  function selectUser(user: DemoUser) {
-    setActiveUser(user);
-    setMessages([]);
-    nextId.current = 1;
-  }
-
   function signOut() {
+    authSession.current += 1;
+    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    setAccessToken(null);
     setActiveUser(null);
     setMessages([]);
     setInput("");
+    setPassword("");
+    setIsSending(false);
+    setAuthError("");
   }
 
   if (!activeUser) {
@@ -352,42 +389,65 @@ export default function Home() {
           </header>
 
           <div className="login-intro">
-            <div className="eyebrow"><span className="status-dot" /> SECURE WORKSPACE DEMO</div>
+            <div className="eyebrow"><span className="status-dot" /> SECURE WORKSPACE SIGN-IN</div>
             <h1 id="login-title">Welcome to your<br /><span>legal workspace.</span></h1>
-            <p>Choose a demo account to explore role-based collections and matter-level access.</p>
+            <p>Sign in with your CounselBot account to access your authorised workspace.</p>
           </div>
 
           <div className="account-heading">
-            <span>SELECT A DEMO ACCOUNT</span>
-            <span className="account-count">08 ACCOUNTS</span>
+            <span>ACCOUNT SIGN-IN</span>
+            <span className="account-count">BACKEND AUTHENTICATION</span>
           </div>
-          <div className="account-grid">
-            {demoUsers.map((user) => (
-              <button
-                type="button"
-                className="account-card"
-                key={user.id}
-                onClick={() => selectUser(user)}
-                aria-label={`Continue as ${user.id}, ${user.role}`}
-              >
-                <span className={`avatar avatar-${user.color}`}>{user.initials}</span>
-                <span className="account-details">
-                  <span className="account-name">{user.id}</span>
-                  <span className="account-role">{user.role}</span>
-                </span>
-                <span className="account-arrow"><Icon name="arrow" size={16} /></span>
-              </button>
-            ))}
-          </div>
+          <form className="login-form" onSubmit={signIn}>
+            <label htmlFor="login-username">Username</label>
+            <input
+              id="login-username"
+              name="username"
+              autoComplete="username"
+              required
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              disabled={isSigningIn || isRestoringSession}
+            />
+            <label htmlFor="login-password">Password</label>
+            <input
+              id="login-password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              disabled={isSigningIn || isRestoringSession}
+            />
+            {authError && <p className="login-error" role="alert">{authError}</p>}
+            <button
+              type="submit"
+              className="login-submit"
+              disabled={isSigningIn || isRestoringSession}
+            >
+              {isRestoringSession
+                ? "Restoring session..."
+                : isSigningIn
+                  ? "Signing in..."
+                  : "Sign in"}
+              {!isSigningIn && !isRestoringSession && <Icon name="arrow" size={16} />}
+            </button>
+          </form>
 
           <footer className="login-footer">
             <Icon name="shield" size={16} />
-            <span>Demo environment · No real client data</span>
+            <span>Your role and matter access are verified by the backend</span>
           </footer>
         </section>
       </main>
     );
   }
+
+  const displayName = formatUsername(activeUser.username);
+  const initials = getInitials(activeUser.username);
+  const avatarColor = getAvatarColor(activeUser.role);
+  const roleLabel = formatRole(activeUser.role);
 
   return (
     <main className="app-shell">
@@ -419,15 +479,16 @@ export default function Home() {
             <div className="profile-card">
               <div className="profile-label">YOUR ROLE</div>
               <div className="profile-role">
-                <span className={`avatar avatar-${activeUser.color} profile-avatar`}>{activeUser.initials}</span>
-                <div><strong>{activeUser.role}</strong><span>@{activeUser.id}</span></div>
+                <span className={`avatar avatar-${avatarColor} profile-avatar`}>{initials}</span>
+                <div><strong>{roleLabel}</strong><span>@{activeUser.username}</span></div>
               </div>
               <div className="profile-divider" />
               <div className="profile-label">ACCESSIBLE COLLECTIONS</div>
               <div className="badge-list">
                 {activeUser.collections.map((collection) => (
                   <span className={`collection-badge badge-${collection}`} key={collection}>
-                    <span className="badge-dot" />{collectionLabels[collection]}
+                    <span className="badge-dot" />
+                    {collectionLabels[collection] ?? formatRole(collection)}
                   </span>
                 ))}
               </div>
@@ -464,8 +525,8 @@ export default function Home() {
             <span>Answers respect your role<br />and matter assignments.</span>
           </div>
           <button type="button" className="signout-button" onClick={signOut}>
-            <span className={`avatar avatar-${activeUser.color} signout-avatar`}>{activeUser.initials}</span>
-            <span className="signout-user"><strong>{activeUser.name}</strong><span>{activeUser.role}</span></span>
+            <span className={`avatar avatar-${avatarColor} signout-avatar`}>{initials}</span>
+            <span className="signout-user"><strong>{displayName}</strong><span>{roleLabel}</span></span>
             <Icon name="logout" size={17} />
           </button>
         </div>
@@ -478,17 +539,17 @@ export default function Home() {
             <div className="secure-label"><Icon name="shield" size={15} /> ROLE-RESTRICTED</div>
             <span className="topbar-divider" />
             <span className="online-dot" />
-            <span className="online-label">Demo mode</span>
+            <span className="online-label">Connected</span>
           </div>
         </header>
         <div className="mobile-access-strip" aria-label="Your access profile">
           <div className="mobile-access-group">
             <span className="mobile-access-label">ROLE</span>
-            <strong>{activeUser.role}</strong>
+            <strong>{roleLabel}</strong>
           </div>
           <div className="mobile-access-group">
             <span className="mobile-access-label">COLLECTIONS</span>
-            <span>{activeUser.collections.map((collection) => collectionLabels[collection]).join(" · ")}</span>
+            <span>{activeUser.collections.map((collection) => collectionLabels[collection] ?? formatRole(collection)).join(" · ")}</span>
           </div>
           <div className="mobile-access-group">
             <span className="mobile-access-label">MATTERS</span>
@@ -501,7 +562,7 @@ export default function Home() {
             <div className="welcome-content">
               <div className="welcome-emblem"><Icon name="sparkles" size={24} /></div>
               <div className="eyebrow welcome-eyebrow">YOUR PRIVATE LEGAL ASSISTANT</div>
-              <h2>Good to have you here,<br /><span>{activeUser.name.split(" ")[0]}.</span></h2>
+              <h2>Good to have you here,<br /><span>{displayName.split(" ")[0]}.</span></h2>
               <p className="welcome-description">Ask a question to explore your authorised legal knowledge.<br />Answers are grounded in sources you can access.</p>
               <div className="prompt-grid">
                 {samplePrompts.map((prompt, index) => (
@@ -520,7 +581,7 @@ export default function Home() {
                   </button>
                 ))}
               </div>
-              <div className="demo-hint"><span className="hint-spark">✳</span> Try <strong>adv.rao</strong> and <strong>adv.nair</strong> to see matter-level access in action.</div>
+              <div className="demo-hint"><span className="hint-spark">✳</span> Your role and matter assignments are checked by the backend.</div>
             </div>
           ) : (
             <div className="message-list" aria-live="polite">
@@ -529,11 +590,11 @@ export default function Home() {
                   {message.kind === "assistant" ? (
                     <div className="bot-avatar"><span className="brand-monogram">C</span><span className="brand-spark">✳</span></div>
                   ) : (
-                    <div className={`avatar message-avatar avatar-${activeUser.color}`}>{activeUser.initials}</div>
+                    <div className={`avatar message-avatar avatar-${avatarColor}`}>{initials}</div>
                   )}
                   <div className="message-body">
                     <div className="message-heading">
-                      <strong>{message.kind === "assistant" ? "CounselBot" : activeUser.name}</strong>
+                      <strong>{message.kind === "assistant" ? "CounselBot" : displayName}</strong>
                       {message.kind === "assistant" && (
                         <span className={`retrieval-badge ${message.blocked ? "retrieval-policy" : ""}`}>
                           <span className="retrieval-dot" />
@@ -573,11 +634,20 @@ export default function Home() {
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder="Ask a question about your authorised documents..."
+              placeholder={
+                isSending
+                  ? "CounselBot is preparing an answer..."
+                  : "Ask a question about your authorised documents..."
+              }
               autoComplete="off"
             />
             <span className="composer-shortcut">↵</span>
-            <button type="submit" className="send-button" disabled={!input.trim()} aria-label="Send message">
+            <button
+              type="submit"
+              className="send-button"
+              disabled={!input.trim() || isSending}
+              aria-label={isSending ? "Sending message" : "Send message"}
+            >
               <Icon name="send" size={17} />
             </button>
           </form>
@@ -585,7 +655,7 @@ export default function Home() {
             <Icon name="shield" size={13} />
             <span>Responses are limited to your accessible collections and assigned matters.</span>
             <span className="disclaimer-separator">·</span>
-            <span>Demo answers are illustrative, not legal advice.</span>
+            <span>Responses are informational, not legal advice.</span>
           </div>
         </div>
       </section>
