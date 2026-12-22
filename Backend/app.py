@@ -19,7 +19,7 @@ from src.auth import (
     make_session_token,
     verify_password,
 )
-from src.search import RAGSearch
+from src.search import RAGSearch, RAGSearchError
 from src.sql_search import (
     SQLRAG,
     SQLRAGError,
@@ -211,11 +211,14 @@ def chat(
         except SQLRAGError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
     else:
-        result = request.app.state.rag_search.ask_hybrid(
-            payload.question,
-            role=principal.role,
-            allowed_matters=principal.matters,
-        )
+        try:
+            result = request.app.state.rag_search.ask_hybrid(
+                payload.question,
+                role=principal.role,
+                allowed_matters=principal.matters,
+            )
+        except RAGSearchError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     sources = [
         SourceResponse(
