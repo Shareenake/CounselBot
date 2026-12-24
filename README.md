@@ -145,3 +145,7 @@ npm run build
 
 <img width="944" height="462" alt="image" src="https://github.com/user-attachments/assets/6fc82c74-8dbe-47cb-9981-2e92c07af6e3" />
 
+<img width="956" height="569" alt="image" src="https://github.com/user-attachments/assets/8b25c636-1f19-431e-9884-7c651239fe09" />
+
+<img width="941" height="530" alt="image" src="https://github.com/user-attachments/assets/49f48aaf-1f54-41bb-a0fc-7984c05d75b4" />
+
