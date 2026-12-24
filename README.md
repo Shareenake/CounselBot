@@ -142,3 +142,6 @@ npm run build
 - SQL RAG only allows read-only `SELECT` statements against matter-scoped views.
 - CORS origins can be configured with a comma-separated `CORS_ORIGINS` environment variable.
 - Additional backend environment and indexing details are documented in [`Backend/README.md`](Backend/README.md).
+
+<img width="944" height="462" alt="image" src="https://github.com/user-attachments/assets/6fc82c74-8dbe-47cb-9981-2e92c07af6e3" />
+
