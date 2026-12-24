@@ -89,6 +89,10 @@ print(r"Wrote configs\users.local.json; the password was not saved.")
 '@ | .\.venv\Scripts\python.exe -
 ```
 
+Log in with any username below and the same local demo password entered in the
+setup script above. The password is prompted for locally and is not hardcoded
+in the repository.
+
 These are the eight demo usernames and their access scopes:
 
 | Username | Role | Matters |
@@ -102,8 +106,7 @@ These are the eight demo usernames and their access scopes:
 | `comp.bose` | `compliance_officer` | None |
 | `para.sneha` | `paralegal` | `MTR-017` |
 
-No plaintext demo password is committed; use the password chosen above for each
-local account. For different passwords, create each user's hash separately with
+For different passwords, create each user's hash separately with
 `src.auth.hash_password`.
 
 Start the API from `Backend`:
