@@ -60,16 +60,31 @@ Create `Backend/configs/users.local.json`. This file is local configuration and 
   ]
 }
 ```
-Supported roles are:
-- `corporate_counsel`
-- `litigation_counsel`
-- `compliance_officer`
-- `paralegal`
-- `general_counsel`
-Use `["*"]` to grant all matters, or `[]` for no matter assignments. Password hashes can be generated securely:
-```bash
-cd Backend
-uv run python -c "from getpass import getpass; from src.auth import hash_password; print(hash_password(getpass()))"
+
+Log in with any username below and the same local demo password entered in the
+setup script above. The password is prompted for locally and is not hardcoded
+in the repository.
+
+These are the eight demo usernames and their access scopes:
+
+| Username | Role | Matters |
+| --- | --- | --- |
+| `gc.sharma` | `general_counsel` | All (`*`) |
+| `adv.rao` | `corporate_counsel` | `MTR-017` |
+| `adv.nair` | `corporate_counsel` | `MTR-031` |
+| `adv.khan` | `litigation_counsel` | `MTR-031`, `MTR-044` |
+| `adv.iyer` | `litigation_counsel` | `MTR-044` |
+| `comp.deshpande` | `compliance_officer` | `MTR-023` |
+| `comp.bose` | `compliance_officer` | None |
+| `para.sneha` | `paralegal` | `MTR-017` |
+
+For different passwords, create each user's hash separately with
+`src.auth.hash_password`.
+
+Start the API from `Backend`:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app:app --reload --host 127.0.0.1 --port 8000
 ```
 ### Index Documents
 Index the PDF and Markdown documents in `Backend/data` before starting the API:
